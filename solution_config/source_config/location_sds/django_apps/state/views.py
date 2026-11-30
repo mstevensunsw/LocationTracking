@@ -640,6 +640,23 @@ def report(request):
                         entry["quantity"],
                     ]
                 )
+        # ADDED (collected-by) - "Collected By" report: one row per "Collected by: <name>"
+        # note recorded between start and end. See collected_by_report_rows() below.
+        case "collected_by":
+            csvwriter.writerow(
+                [
+                    "Collected At",
+                    "Item ID",
+                    "Item Type",
+                    "Item Name",
+                    "Location ID",
+                    "Location Name",
+                    "Collected By",
+                    "Quantity",
+                ]
+            )
+            for row in collected_by_report_rows(start, end):
+                csvwriter.writerow(row)
         case "production":
             # q = Q()
 
@@ -656,6 +673,80 @@ def report(request):
             # TODO: work out how best to present production events in csv format
             pass
     return response
+
+
+# ADDED (collected-by) - rows for the "Collected By" CSV report.
+#
+# Names are stored as notes, which have no quantity. For collections (product types,
+# e.g. a job made in several copies over time) the quantity is taken from the transfer
+# INTO the same location for the same item that is closest in time to the note.
+# The operator page sends the transfer and then saves the note straight away, so they
+# are normally seconds apart; the window allows for a browser clock that is a bit off.
+# Each transfer is matched to at most one note. Quantity is left blank when:
+#   * the item is individual (no quantity to report), or
+#   * no transfer is found in the window (e.g. the note was added by hand later).
+COLLECTED_BY_MATCH_BEFORE = datetime.timedelta(minutes=10)
+COLLECTED_BY_MATCH_AFTER = datetime.timedelta(minutes=2)
+
+
+def collected_by_report_rows(start, end, prefix=None):
+    prefix = prefix or COLLECTED_BY_DEFAULT_PREFIX
+    q = Q(text__startswith=prefix)
+    if start:
+        q &= Q(timestamp__gte=dateutil.parser.isoparse(start))
+    if end:
+        q &= Q(timestamp__lte=dateutil.parser.isoparse(end))
+    notes = list(Note.objects.filter(q).order_by("timestamp"))
+    if not notes:
+        return []
+
+    # All candidate transfers in one query: same items, into the notes' locations,
+    # within the overall time range (plus the matching window).
+    events = list(
+        TransferEvent.objects.filter(
+            item_id__in={n.item_id for n in notes},
+            to_location_link__in={n.location_link for n in notes if n.location_link},
+            timestamp__gte=notes[0].timestamp - COLLECTED_BY_MATCH_BEFORE,
+            timestamp__lte=notes[-1].timestamp + COLLECTED_BY_MATCH_AFTER,
+        )
+    )
+
+    used_events = set()
+    details_dict = get_all_details(
+        list({n.item_id for n in notes} | {n.location_link for n in notes if n.location_link})
+    )
+
+    rows = []
+    for note in notes:
+        candidates = [
+            e
+            for e in events
+            if e.event_id not in used_events
+            and e.item_id == note.item_id
+            and e.to_location_link == note.location_link
+            and note.timestamp - COLLECTED_BY_MATCH_BEFORE
+            <= e.timestamp
+            <= note.timestamp + COLLECTED_BY_MATCH_AFTER
+        ]
+        match = min(candidates, key=lambda e: abs(e.timestamp - note.timestamp), default=None)
+        if match is not None:
+            used_events.add(match.event_id)
+
+        item_details = details_dict.get(note.item_id, {})
+        loc_details = details_dict.get(note.location_link, {}) if note.location_link else {}
+        rows.append(
+            [
+                note.timestamp.isoformat(),
+                note.item_id,
+                item_details.get("type", ""),
+                item_details.get("name", ""),
+                note.location_link or "",
+                loc_details.get("name", ""),
+                note.text[len(prefix):].strip(),
+                match.quantity if match is not None and match.quantity is not None else "",
+            ]
+        )
+    return rows
 
 
 @lru_cache

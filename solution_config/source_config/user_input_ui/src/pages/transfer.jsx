@@ -109,7 +109,20 @@ export function TransferOperation() {
     // Comes from "pick_list_locations" in user_input_ui/config/config.json.
     // The current destination ("to") is excluded - you can't take from where it's going.
     let { data: config } = useConfig()
-    const pick_locations = (location_list ?? []).filter(loc =>
+    // ORIGINAL pick-list version (kept for reference) - the dropdown appeared on the
+    // Transfer page of EVERY location except the shelf itself:
+    // const pick_locations = (location_list ?? []).filter(loc =>
+    //     (config?.pick_list_locations ?? []).includes(loc.id) && loc.id !== to
+    // )
+    // CHANGED - "pick_list_show_at" (config.json) limits WHERE the dropdown appears,
+    // i.e. which destination locations' Transfer pages show it (e.g. the laser cutter).
+    //   * pick_list_locations = shelves you can take FROM (unchanged meaning)
+    //   * pick_list_show_at   = destinations whose Transfer page shows the dropdown
+    // If pick_list_show_at is missing or [], it shows at every destination as before,
+    // so existing installs behave the same until the new key is set.
+    const pick_show_at = config?.pick_list_show_at ?? []
+    const pick_shown_here = pick_show_at.length === 0 || pick_show_at.includes(to)
+    const pick_locations = !pick_shown_here ? [] : (location_list ?? []).filter(loc =>
         (config?.pick_list_locations ?? []).includes(loc.id) && loc.id !== to
     )
 

@@ -50,6 +50,15 @@ export function ReportsPage() {
                   checked={mode == "transfer"}
                   onChange={() => setMode("transfer")}
                 />
+                {/* ADDED (collected-by) - who collected which job, from the
+                    "Collected by" names entered on the operator Transfer page. */}
+                <Form.Check
+                  type="radio"
+                  label="Collected By"
+                  name="type"
+                  checked={mode == "collected_by"}
+                  onChange={() => setMode("collected_by")}
+                />
                 {/* <Form.Check
                   type="radio"
                   label="Production Events"

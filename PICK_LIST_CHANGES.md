@@ -18,7 +18,7 @@ With this change, the operator can choose the storage shelf, then pick the offcu
 ### Design requirements
 
 - **Barcode scanning must keep working.** That covers scanners attached to the Pi (which go over MQTT and are untouched by this change) and keyboard-style scanners used with the web form.
-- **Only show the dropdown where it's needed.** Shelves are listed in config, and every other location keeps the original scan-only form.
+- **Only show the dropdown where it's needed.** Two config lists: the shelves to take **from** (`pick_list_locations`), and the destinations whose Transfer page **shows** the dropdown (`pick_list_show_at`, added December 2026; see section 10). Every other location keeps the original scan-only form.
 - **List only what's actually recorded on the shelf,** so offcuts that have already been used up can't be picked.
 - **Keep the original code:** replaced lines are commented out, not deleted, and all new or changed code has explanatory comments (search for `ADDED`, `CHANGED` and `ORIGINAL`).
 
@@ -85,7 +85,7 @@ Two keys added:
 ```
 
 - **`db`** tells the operator page where the job database API is. The page previously only knew about the identity service (port 8002). This block is copied from `dashboard_ui/config/config.json`, and the port must match `[service_module.job-db] ports.db.api` in `recipe.toml`.
-- **`pick_list_locations`** lists the location IDs that show the dropdown (see section 4).
+- **`pick_list_locations`** lists the shelves the operator can take **from** (see section 4). It does **not** control which pages show the dropdown; see `pick_list_show_at` in section 10.
 
 JSON doesn't support comments, so notes are stored in `_comment...` keys, which the page ignores.
 
@@ -143,6 +143,7 @@ Edit `solution_config/source_config/user_input_ui/config/config.json`:
 - **Finding IDs:** open `http://<pi>:8002/id/list/loc` in a browser. Each entry has a `name` and an `id`; use the `id`.
 - **One entry per storage location** (for example, one per shelf). Each shelf must exist as its own location in the identity service, and offcuts must be recorded onto the correct shelf.
 - **`[]` (empty) hides the dropdown everywhere.** The page then behaves exactly as before this change.
+- **Where the dropdown appears:** set `pick_list_show_at` (section 10), e.g. `["loc@2"]` for the laser cutter only. Left empty, the dropdown appears on the Transfer page of **every** location (a shelf's own page lists only the other shelves).
 
 ---
 
@@ -172,7 +173,7 @@ Edit files in **`solution_config`**, not in the assembled solution folder. The S
 - [ ] Picking an offcut shows it in the **Item** row with a tick, and it does **not** auto-submit.
 - [ ] After Submit, the offcut disappears from the list within about 1 s, and the cursor returns to the Barcode box.
 - [ ] Scanning a barcode clears any picked item, and auto-submits if Auto Submit is on.
-- [ ] Locations not in `pick_list_locations` show the original form with no new rows.
+- [ ] Locations not in `pick_list_show_at` show the original form with no new rows (when `pick_list_show_at` is set; see section 10).
 - [ ] Pi-attached scanners still move items as before.
 
 ---
@@ -206,3 +207,21 @@ Edit files in **`solution_config`**, not in the assembled solution folder. The S
 1. In each file in section 3, delete the `ADDED`/`CHANGED` lines and uncomment the `ORIGINAL` lines.
 2. Restore the original `config.json` (the original has no `db` or `pick_list_locations` keys).
 3. Reassemble: Assemble → Setup → Build → Start.
+
+---
+
+## 10. Correction and follow-up change (December 2026): `pick_list_show_at`
+
+**Correction.** Earlier versions of this record said that only the locations in `pick_list_locations` show the dropdown. That was wrong. `pick_list_locations` is the list of shelves to take **from**, and the code showed the dropdown on the Transfer page of **every** location (leaving the current location out of the Take from list). The wording in sections 1, 3.2, 4 and 6 has been corrected.
+
+**Change.** A new config key limits where the dropdown appears:
+
+```json
+"pick_list_locations": ["loc@3", "loc@5"],
+"pick_list_show_at": ["loc@2"]
+```
+
+- `pick_list_show_at`: destination location IDs whose Transfer page shows **Take from / Pick item** (e.g. the laser cutter).
+- **Missing or `[]`:** the dropdown shows at every location, exactly as before, so existing installs don't change until the key is set.
+
+**Code:** `user_input_ui/src/pages/transfer.jsx`. `pick_locations` is now empty unless the current destination is in `pick_list_show_at` (or that list is empty). The previous line is commented out as `ORIGINAL pick-list version`. `config.json` gains the key plus a `_comment_` line. No other files changed.

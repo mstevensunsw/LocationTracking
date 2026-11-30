@@ -65,16 +65,30 @@ At a configured location (e.g. **Picked up**), the Transfer page gains one row *
 
 ### Where to see it afterwards
 
-**Dashboard (port 8000) → Overview →** click the job's cell in the Picked up column **→ Notes**.
-- The cell is already highlighted when it has a note at that location (existing behaviour).
-- Each note reads `Collected by: <name>`, with the date and time and the location.
-- The note can be edited or deleted there, e.g. to fix a misspelling.
+1. Open the dashboard at `http://<pi>:8000`. The **Overview** table is the home page.
+2. Find the **Picked up** column group. Each location has a heading with its name and item count. If it's missing, use the funnel button at the top to show it. Use the search box to find a job quickly.
+3. Each job row has a small **icon square** (status icon, `+` by default), then the job name, then the time. A job with a note at that location shows a **small triangle in the top-right corner of its icon square** (existing behaviour).
+4. **Click the icon square**, not the job name (the name opens the job's history page). A pop-up shows **Status** at the top and **Notes** below, including `Collected by: <name>` with the date and time and the location. Notes can be edited or deleted there, e.g. to fix a misspelling.
+
+### Exporting a list (CSV)
+
+**Dashboard → Reports** (sidebar) **→ Collected By**, set Start and End, then **Export CSV**. There is one row per name recorded in that period:
+
+| Column | Notes |
+|---|---|
+| Collected At | When the name was saved (UTC, the same as the other reports) |
+| Item ID / Type / Name | The job |
+| Location ID / Name | Where it was collected from, e.g. "Picked up by Benmax" |
+| Collected By | The name, without the "Collected by: " prefix |
+| Quantity | For jobs tracked as collections (quantity), how many were moved in that pickup. Blank for individually tracked items, or if no matching transfer was found (see below) |
+
+**How Quantity is found:** notes don't store a quantity. The report matches each name to the transfer of the **same job into the same location** closest in time: from 10 minutes before the note to 2 minutes after. Normally they're seconds apart, because the operator page sends both on Submit. Each transfer is matched to one name only, so two pickups of the same job a minute apart each get their own quantity. A name added by hand on the dashboard later gets a blank quantity rather than a wrong one.
 
 ---
 
 ## 3. Files changed
 
-All paths are relative to `solution_config/source_config/`. Six files changed; nothing was added or deleted.
+All paths are relative to `solution_config/source_config/`. Seven files changed; nothing was added or deleted.
 
 ### 3.1 `location_sds/django_apps/state/views.py` (backend, job database)
 
@@ -88,6 +102,8 @@ GET /status/notes/at/<location_id>?prefix=Collected%20by%3A%20[&limit=200]
 - Reads the existing `Note` table. Only notes **at that location** whose text **starts with the prefix** are included, so ordinary dashboard notes never show up as names.
 - Names are matched ignoring case and spaces; the newest spelling and time are returned, along with how many times each name was used.
 - `limit` (default 200, maximum 1000) caps the list.
+
+**Also added: the `collected_by` report type** in the existing `report` view (`GET /report?type=collected_by&start=…&end=…`), with a helper `collected_by_report_rows()` that matches each name to its transfer for the quantity (see section 2, "Exporting a list"). The State and Transfer report types are unchanged.
 
 ### 3.2 `location_sds/django_apps/state/status_urls.py`
 
@@ -134,12 +150,16 @@ This also relies on the `db` block that the pick-list change already added.
 | Submit button | Also disabled when `collected_by_required` and the name is empty. The previous `disabled=` is commented out. |
 | Render | `<CollectedByEntry …/>` placed above `<BarcodeEntry>`, only when `show_collected_by`. |
 
+### 3.7 `dashboard_ui/src/pages/reports.jsx`
+
+One radio option added: **Collected By** (`mode = "collected_by"`), placed after Transfer Events. It uses the existing Start/End fields and the Export CSV button.
+
 ### Not changed
 
 - The MQTT message format and topics, and the event handler.
 - The database models and migrations.
 - The barcode scanning module.
-- The dashboard code (it already shows notes).
+- The rest of the dashboard (it already shows notes; only the Reports page gained an option).
 - The pick-list feature, which works alongside this one.
 - `recipe.toml`.
 
@@ -165,10 +185,11 @@ Edit `solution_config/source_config/user_input_ui/config/config.json`:
 
 The same steps as the pick-list change. Edit files in **`solution_config`**, then in the Shoestring app run **Assemble → Setup → Build → Start**.
 
-- **Both services must be rebuilt:**
-  - `location_sds` (job-db), for the new suggestions endpoint;
-  - `user_input_ui`, for the page.
-  Assemble + Build covers both.
+- **Three services must be rebuilt:**
+  - `location_sds` (job-db), for the suggestions endpoint and the report;
+  - `user_input_ui`, for the operator page;
+  - `dashboard_ui`, for the Reports option.
+  Assemble + Build covers all three.
 - **Optional check after Assemble:**
   ```
   grep -rl collected_by_locations ~ 2>/dev/null
@@ -186,10 +207,11 @@ Built and syntax-checked off-site only, so these all need doing on the Pi:
 - [ ] Other locations show no name box.
 - [ ] Type a new name, press Enter → the cursor moves to Barcode. Scan a job → it does **not** auto-submit if the box is empty; it **does** if a name is filled in and Auto Submit is on.
 - [ ] Submit → the toast shows "Collected by: <name>". The name stays in the box for the next scan.
-- [ ] Dashboard → Overview → the job's Picked up cell is highlighted; clicking it shows the note `Collected by: <name>`.
+- [ ] Dashboard (port 8000) → Overview → Picked up column: the job's icon square has a small corner triangle; clicking the icon shows the note `Collected by: <name>` (section 2, "Where to see it afterwards").
 - [ ] Reload the operator page → the name entered earlier appears as a suggestion as you type.
 - [ ] Enter "john smith", later "John Smith" → only one suggestion shows, using the newer spelling.
 - [ ] × clears the name. Leaving the page idle for the timeout clears it.
+- [ ] Dashboard → Reports → **Collected By** → Export CSV: one row per name, with the job, location, name, and quantity for collection jobs.
 - [ ] With `collected_by_required: true`, Submit stays disabled until a name is entered.
 - [ ] Stop job-db briefly and submit with a name → "Name not saved" toast appears. (The MQTT message is queued or lost as before; this check is about the warning.)
 - [ ] Check suggestions on the **actual tablet or browser** used at the counter (see section 8).
@@ -203,6 +225,7 @@ Built and syntax-checked off-site only, so these all need doing on the Pi:
 |---|---|
 | No name box | `collected_by_locations` is empty or has the wrong ID, or Assemble didn't pick up the change (section 5). |
 | Box shows, but no suggestions ever appear | The `db` block is missing from `config.json`, or job-db wasn't rebuilt. Check the API URL in section 5. Some browsers show `<datalist>` suggestions only after you start typing. |
+| Note saved but job not visible on the dashboard Overview | The Picked up location or the job's item type is hidden by the filter (funnel button), or the job is on another page of the table. |
 | "Name not saved" every time | The browser can't reach port 8010. Check `http://<pi>:8010/status/notes/<any-job-id>` opens. |
 | Scans no longer auto-submit at Picked up | Expected while the name box is empty. Enter the name first. |
 | A barcode number appears in the name box | The cursor was in the name box when a job was scanned. Clear it with × and rescan. Pressing Enter after typing a name avoids this. |
@@ -214,7 +237,7 @@ Built and syntax-checked off-site only, so these all need doing on the Pi:
 - **Free text, not a register of people.** Suggestions reduce typos but can't prevent them. Misspellings can be fixed on the dashboard, but if notes are edited there they must still start with `Collected by: ` to stay in the suggestions.
 - **Two separate writes.** The transfer goes over MQTT and the name goes over the web API. If the name save fails, staff are warned, but nothing retries it automatically.
 - **Pi-attached scanners can't record a name**, because they bypass the web page.
-- **Not in the CSV report.** `report` in `views.py` exports state and events, not notes. If the client wants "who collected what" as a spreadsheet, the next step is a `type=collections` report that joins notes to the Picked up location.
+- **The Quantity in the report is matched, not stored.** It's reliable for names entered on the operator page at Submit. If a transfer and its name are more than about 10 minutes apart (e.g. the browser's clock is badly wrong, or the name was added later), Quantity is blank.
 - **`<datalist>` varies between browsers.** It works on desktop Chrome, Edge and Firefox, and on Chrome for Android. Mobile Safari and Firefox for Android show suggestions less reliably. If the counter device is one of those, a small custom drop-down could replace it.
 - **Stale names.** The inactivity timeout is a safety net, not a guarantee. Staff still need the habit of pressing × between customers.
 - **Privacy.** This records names of the client's customers' staff. Collect only the name, and make sure the client knows these records are kept and can be edited or deleted on the dashboard.
