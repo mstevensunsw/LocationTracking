@@ -15,8 +15,13 @@ import { useQueryClient } from '@tanstack/react-query' // ADDED - used to refres
 // import { BarcodeEntry, DisplayItem, SelectLocation, SetQuantity } from './common'
 // CHANGED - added useConfig (to read pick_list_locations), useItemById (look up a
 // picked item by id) and the PickFromLocation dropdown component.
-import { useBarcodeDetails, useLocationList, useConfig, useItemById } from 'app/api';
-import { BarcodeEntry, DisplayItem, SelectLocation, SetQuantity, PickFromLocation } from './common'
+// PICK-LIST VERSION (kept for reference) - before the "Collected by" feature:
+// import { useBarcodeDetails, useLocationList, useConfig, useItemById } from 'app/api';
+// import { BarcodeEntry, DisplayItem, SelectLocation, SetQuantity, PickFromLocation } from './common'
+// CHANGED (collected-by) - added useCollectorNames / useSaveCollectedBy (suggestions and
+// saving the note) and the CollectedByEntry input component.
+import { useBarcodeDetails, useLocationList, useConfig, useItemById, useCollectorNames, useSaveCollectedBy } from 'app/api';
+import { BarcodeEntry, DisplayItem, SelectLocation, SetQuantity, PickFromLocation, CollectedByEntry } from './common'
 
 const localStorageSetWrapper = (key, local_set_func, value) => {
     local_set_func(value)
@@ -71,6 +76,12 @@ export function TransferOperation() {
     // can take several offcuts from the same rack in a row.
     let [pick_from, setPickFrom] = React.useState("")
     let [picked_item_id, setPickedItemId] = React.useState("")
+
+    // ADDED (collected-by) - name of the person collecting, and when it was last used.
+    // Kept after Submit (like "to") so one person collecting several jobs types it once;
+    // cleared by the × button, by changing location, or after a period of inactivity.
+    let [collected_by, setCollectedBy] = React.useState("")
+    let [last_activity, setLastActivity] = React.useState(0)
 
 
     let toast_dispatch = useToastDispatch()
@@ -132,6 +143,33 @@ export function TransferOperation() {
         setBarcode(undefined)
     }
 
+    // ADDED (collected-by) - should this location show the "Collected by" box?
+    // Driven by config.json:
+    //   collected_by_locations             - location ids that show the box (e.g. "Picked up")
+    //   collected_by_required              - true = Submit is blocked until a name is entered
+    //   collected_by_clear_after_minutes   - clear a kept name after this long idle (0 = never)
+    const show_collected_by = !!to && (config?.collected_by_locations ?? []).includes(to)
+    const collected_by_required = show_collected_by && !!config?.collected_by_required
+    const collected_by_clear_minutes = Number(config?.collected_by_clear_after_minutes ?? 10)
+    const collected_by_name = collected_by.trim()
+    let { data: collector_names } = useCollectorNames(to, show_collected_by)
+    const save_collected_by = useSaveCollectedBy()
+
+    // ADDED (collected-by) - a name typed at one location must not follow staff to another.
+    React.useEffect(() => {
+        setCollectedBy("")
+    }, [to])
+
+    // ADDED (collected-by) - safety net against a previous customer's name being
+    // recorded against the next customer's jobs: clear the kept name after a period
+    // with no typing and no submits. The timer restarts on every keystroke and submit.
+    React.useEffect(() => {
+        if (!collected_by || !(collected_by_clear_minutes > 0))
+            return
+        const timer = setTimeout(() => setCollectedBy(""), collected_by_clear_minutes * 60000)
+        return () => clearTimeout(timer)
+    }, [collected_by, last_activity, collected_by_clear_minutes])
+
     const handle_barcode_submit = () => {
         console.log("handle_barcode_submit: " + barcode_buffer)
         setPickedItemId("") // ADDED - a scan/typed barcode overrides any dropdown choice
@@ -176,7 +214,12 @@ export function TransferOperation() {
                 // chosen from the "Pick item" dropdown. A mis-tap in a long list of
                 // similarly named offcuts would otherwise be recorded instantly; this
                 // way the operator sees the item name and presses Submit to confirm.
-                if (autoSubmit && !picked_item_id) {
+                // PICK-LIST VERSION (kept for reference):
+                // if (autoSubmit && !picked_item_id) {
+                // CHANGED (collected-by) - also don't auto-submit while the "Collected by"
+                // box is showing but empty: otherwise a scan would be recorded before staff
+                // had a chance to enter the name. With a name filled in, scans auto-submit.
+                if (autoSubmit && !picked_item_id && !(show_collected_by && !collected_by_name)) {
                     submitRef.current.click()
                 }
             }
@@ -196,9 +239,30 @@ export function TransferOperation() {
             topic += "/" + from
         }
 
+        // ADDED (collected-by) - capture these before the form is reset below.
+        const note_item_id = current_item.id
+        const note_location_id = to
+        const note_name = show_collected_by ? collected_by_name : ""
+
         try {
             sendJsonMessage(topic, payload);
-            add_toast(toast_dispatch, { header: "Sent", body: "" })
+            // ORIGINAL (kept for reference):
+            // add_toast(toast_dispatch, { header: "Sent", body: "" })
+            // CHANGED (collected-by) - show the name in the confirmation when one was entered.
+            add_toast(toast_dispatch, { header: "Sent", body: note_name ? "Collected by: " + note_name : "" })
+
+            // ADDED (collected-by) - record who collected it, as a note on the item at this
+            // location (existing notes endpoint, so it shows on the dashboard as-is).
+            // This is a SEPARATE request from the MQTT transfer: if it fails, the move has
+            // still been recorded, so tell staff the name specifically was not saved.
+            if (note_name) {
+                save_collected_by.mutateAsync({ item_id: note_item_id, location_id: note_location_id, name: note_name })
+                    .catch(err => {
+                        console.error(err)
+                        add_toast(toast_dispatch, { header: "Name not saved", body: "The job was moved, but \"" + note_name + "\" was not recorded. Add it on the dashboard Notes panel." })
+                    })
+                setLastActivity(Date.now()) // restart the inactivity timer; the name is kept
+            }
 
             //reset
             setQuantity("");
@@ -238,6 +302,20 @@ export function TransferOperation() {
                             </div>
                         </Card.Header>
                         <Card.Body>
+                            {/* ADDED (collected-by) - "Collected by" box, only at locations listed in
+                                collected_by_locations. Placed ABOVE the Barcode box because the
+                                workflow is: enter who is collecting, then scan each of their jobs.
+                                It never takes focus by itself, so the scanner still types into
+                                the Barcode box. */}
+                            {show_collected_by ?
+                                <CollectedByEntry
+                                    name={collected_by}
+                                    setName={setCollectedBy}
+                                    suggestions={collector_names ?? []}
+                                    required={collected_by_required}
+                                    show_missing={collected_by_required && !collected_by_name && !!current_item}
+                                    barcodeRef={barcodeRef}
+                                /> : ""}
                             <BarcodeEntry barcode={barcode_buffer} setBarcode={setBarcodeBuffer} submit={handle_barcode_submit} barcodeRef={barcodeRef} />
                             {/* ADDED - optional "Take from" / "Pick item" dropdowns. Sits BELOW
                                 the Barcode box and never takes focus, so scanning still works.
@@ -273,7 +351,10 @@ export function TransferOperation() {
                                 <Button
                                     ref={submitRef}
                                     variant="success"
-                                    disabled={current_item == null || (!current_item?.individual && (!quantity || !from)) || !to}
+                                    // PICK-LIST VERSION (kept for reference):
+                                    // disabled={current_item == null || (!current_item?.individual && (!quantity || !from)) || !to}
+                                    // CHANGED (collected-by) - also disabled when a name is required but missing.
+                                    disabled={current_item == null || (!current_item?.individual && (!quantity || !from)) || !to || (collected_by_required && !collected_by_name)}
                                     onClick={handleSubmit}
                                 >Submit</Button>
                             </div>

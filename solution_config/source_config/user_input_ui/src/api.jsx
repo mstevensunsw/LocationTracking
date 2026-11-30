@@ -153,3 +153,63 @@ export function useItemsById(id_list) {
     )
 }
 
+
+
+// ===========================================================================
+// ADDED - "Collected by" feature (branch feature-collected-by)
+// ===========================================================================
+
+// Text written at the start of every "Collected by" note. The suggestions list below
+// only reads notes that start with this, so ordinary dashboard notes are never offered
+// as names. Must match COLLECTED_BY_DEFAULT_PREFIX in location_sds .../state/views.py
+// (it is also sent explicitly as ?prefix= so the two can't silently drift apart).
+export const COLLECTED_BY_PREFIX = "Collected by: "
+
+// ADDED - names previously recorded as "Collected by" at a location, most recent first.
+// Calls GET /status/notes/at/<location_id>?prefix=... on job-db (port 8010).
+// Returns [{ name, last_used, count }, ...] - used to fill the suggestions list.
+export function useCollectorNames(location_id, enabled = true) {
+    let { data: config } = useConfig()
+    const search_params = new URLSearchParams()
+    search_params.append("prefix", COLLECTED_BY_PREFIX)
+    return useQuery(
+        {
+            queryKey: ['collector_names', { id: location_id }],
+            queryFn: async () => APIBackend.api_get('http://' + get_db_url(config) + '/status/notes/at/' + encodeURIComponent(location_id) + '?' + search_params.toString()),
+            select: (data) => (data.payload ?? []),
+            // Names rarely change mid-shift; refresh every 5 min (and after each save, below).
+            refetchInterval: 300000,
+            enabled: enabled && !!config?.db && !!location_id
+        }
+    )
+}
+
+// ADDED - save a "Collected by" note against an item at a location.
+// Uses the EXISTING notes endpoint (POST /status/notes/<item_id>), the same one the
+// dashboard's Notes panel uses, so the note appears there with no dashboard changes.
+// Usage: save.mutateAsync({ item_id, location_id, name })
+export function useSaveCollectedBy() {
+    let { data: config } = useConfig()
+    let queryClient = useQueryClient()
+    return useMutation(
+        {
+            mutationFn: async ({ item_id, location_id, name }) => {
+                const result = await APIBackend.api_post(
+                    'http://' + get_db_url(config) + '/status/notes/' + encodeURIComponent(item_id),
+                    { note_id: null, location: location_id, text: COLLECTED_BY_PREFIX + name.trim() }
+                )
+                // Same error pattern as the lookups above: treat HTTP errors as failures.
+                if (result?.status >= 400) {
+                    throw new APIException("API Error", result.status, result.payload)
+                }
+                return result
+            },
+            onSuccess: (result, { item_id, location_id }) => {
+                // Refresh the suggestions (a brand-new name should now be offered) and
+                // the item's notes in case a dashboard on the same browser is caching them.
+                queryClient.invalidateQueries({ queryKey: ['collector_names', { id: location_id }] })
+                queryClient.invalidateQueries({ queryKey: ['notes', { tag_id: item_id }] })
+            }
+        }
+    )
+}

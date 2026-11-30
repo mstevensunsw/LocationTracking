@@ -483,6 +483,52 @@ def handle_notes(request, id):
         return Response()
 
 
+# ADDED - "Collected by" suggestions for the operator Transfer page.
+# GET /status/notes/at/<location_link>?prefix=Collected%20by%3A%20
+#
+# Returns the distinct names previously recorded in notes at one location (e.g. the
+# "Picked up" location), most recently used first:
+#   [ {"name": "John Smith", "last_used": "<iso8601>", "count": 4}, ... ]
+#
+# * Read-only, and it reads the EXISTING Note table, so no model change or migration.
+# * Only notes whose text starts with `prefix` are included, so ordinary notes added
+#   on the dashboard are never offered as names. Default prefix matches the one the
+#   operator page writes ("Collected by: ").
+# * Names are de-duplicated ignoring case and surrounding spaces; the most recent
+#   spelling is the one returned, so a corrected spelling wins from then on.
+# * `limit` (default 200) caps the list so the payload stays small.
+COLLECTED_BY_DEFAULT_PREFIX = "Collected by: "
+
+
+@api_view(("GET",))
+@renderer_classes((JSONRenderer, BrowsableAPIRenderer))
+def notes_at_location(request, location_link):
+    prefix = request.GET.get("prefix", COLLECTED_BY_DEFAULT_PREFIX)
+    try:
+        limit = max(1, min(int(request.GET.get("limit", 200)), 1000))
+    except ValueError:
+        limit = 200
+
+    qs = (
+        Note.objects.filter(location_link=location_link, text__startswith=prefix)
+        .order_by("-timestamp")
+        .values_list("text", "timestamp")
+    )
+
+    names = {}  # lower-case key -> {"name", "last_used", "count"}; dicts keep insertion order
+    for text, timestamp in qs.iterator():
+        name = text[len(prefix):].strip()
+        if not name:
+            continue
+        key = name.casefold()
+        if key in names:
+            names[key]["count"] += 1
+        elif len(names) < limit:
+            names[key] = {"name": name, "last_used": timestamp.isoformat(), "count": 1}
+
+    return Response(list(names.values()))
+
+
 @api_view(("DELETE",))
 @renderer_classes((JSONRenderer, BrowsableAPIRenderer))
 def handle_note(request, note_id):

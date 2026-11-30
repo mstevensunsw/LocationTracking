@@ -217,3 +217,73 @@ export function PickFromLocation({
         </InputGroup>
     </>
 }
+
+
+// ADDED - "Collected by" box (branch feature-collected-by).
+// Lets staff record WHO picked a job up, at the locations listed in
+// "collected_by_locations" in user_input_ui/config/config.json (e.g. "Picked up").
+//
+// * Free text, so a brand-new person can be entered on the spot - no admin needed.
+// * Suggests names used before at this location (browser <datalist>), so returning
+//   collectors are picked rather than retyped, which keeps spellings consistent.
+// * Never grabs focus by itself (no autoFocus); staff tap into it. Pressing Enter
+//   jumps back to the Barcode box so the next scan goes to the right place.
+// * The name is KEPT after Submit so one person collecting several jobs only needs
+//   it entered once. The × button (or the inactivity timeout in transfer.jsx) clears it.
+//
+// Props:
+//   name, setName  - the current text and its setter
+//   suggestions    - [{ name, count, last_used }] from useCollectorNames
+//   required       - true = Submit is blocked until a name is entered
+//   show_missing   - true = highlight the box as missing (item chosen, no name yet)
+//   barcodeRef     - ref of the Barcode box, focused when Enter is pressed here
+export function CollectedByEntry({
+    name,
+    setName,
+    suggestions = [],
+    required = false,
+    show_missing = false,
+    barcodeRef,
+    classes = "mb-3" }) {
+
+    // id for linking the input to its <datalist>. Only one box is ever on the page.
+    const list_id = "collected-by-suggestions"
+
+    return <div className={classes}>
+        <InputGroup hasValidation>
+            <InputGroup.Text style={{ width: "7em" }}><i className='bi bi-person-check me-1' />Collected by</InputGroup.Text>
+            <Form.Control
+                type="text"
+                list={list_id}
+                // "off" stops the browser's own form-history popup competing with our list.
+                autoComplete="off"
+                placeholder={required ? "Name of person collecting (required)" : "Name of person collecting"}
+                value={name}
+                maxLength={120}
+                isInvalid={show_missing}
+                // Keep inner spaces ("John Smith"); trimming happens when the note is saved.
+                onChange={(event) => setName(event.target.value)}
+                onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                        event.preventDefault();
+                        barcodeRef?.current?.focus()
+                    }
+                }}
+            />
+            {name ?
+                <Button variant="outline-secondary" title="Clear name (next customer)" onClick={() => { setName(""); barcodeRef?.current?.focus() }}>
+                    <i className='bi bi-x-lg' />
+                </Button> : ""}
+            <Form.Control.Feedback type="invalid">
+                Enter who is collecting before submitting.
+            </Form.Control.Feedback>
+        </InputGroup>
+        <datalist id={list_id}>
+            {suggestions.map(entry => <option key={entry.name} value={entry.name} />)}
+        </datalist>
+        {name ?
+            <Form.Text muted>
+                This name stays filled in for the next scan. Clear it (×) when a different person is collecting.
+            </Form.Text> : ""}
+    </div>
+}
