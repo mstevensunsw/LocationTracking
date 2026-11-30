@@ -1,12 +1,21 @@
 {
+  "_comment_file": "JSON does not support comments, so explanatory notes are stored in keys starting with _comment. The UI ignores these keys.",
   "id": "line_1",
   "locations": {
     "title": "Locations",
     "tag": "loc"
   },
   "api": {
+    "_comment": "Identity service (identity-sds). Used for barcode lookups, item names and the location list.",
     "host": "",
     "port": 8002,
     "type": "barcode"
-  }
+  },
+  "_comment_db": "ADDED - job database (job-db) API. Tells the browser where to ask 'what items are currently at location X?' (GET /state/at/<location_id>). Port must match ports.db.api for [service_module.job-db] in recipe.toml (8010). host empty = same machine the page was loaded from. Copied from dashboard_ui/config/config.json.",
+  "db": {
+    "host": "",
+    "port": 8010
+  },
+  "_comment_pick_list_locations": "ADDED - location ids (e.g. loc@3) whose contents can be picked from a dropdown on the Transfer page instead of typing/scanning the item name. Find ids in the identity admin at localhost:8002. Leave the list empty [] to hide the dropdown everywhere. Barcode scanning is unaffected either way.",
+  "pick_list_locations": []
 }

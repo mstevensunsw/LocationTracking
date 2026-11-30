@@ -132,7 +132,21 @@ def forItem(request, item_id):
 @renderer_classes((JSONRenderer, BrowsableAPIRenderer, CSVRenderer))
 def atLocLink(request, location_link):
     at = request.GET.get("t", None)
-    q = Q(end__isnull=True)
+    # ORIGINAL (kept for reference) - this returned every open state record at the
+    # location, INCLUDING product-type (collection) rows whose quantity had dropped
+    # to 0. Those rows would show up as phantom entries in the operator UI's
+    # "Take from" dropdown.
+    # q = Q(end__isnull=True)
+
+    # CHANGED - only return records that are still open (end is NULL, i.e. the item
+    # is currently at this location) AND do not have a quantity of exactly 0.
+    #   * Individual items (e.g. named offcuts) store quantity as NULL, and
+    #     ~Q(quantity=0) keeps NULL rows, so every offcut is still returned.
+    #   * Collection items with quantity 0 (stock fully used up) are excluded.
+    # This matches the filter already used by query_all_state() (the /state/ endpoint).
+    # NOTE: the dashboard's "Current State" panel also uses /state/at/, so it will
+    # also stop listing zero-quantity product types for a location.
+    q = Q(end__isnull=True) & ~Q(quantity=0)
 
     if at:
         print(f"get all at {at}")

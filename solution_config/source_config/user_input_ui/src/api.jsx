@@ -11,8 +11,18 @@ class APIException extends Error {
     }
 }
 
+// Builds "host:port" for the IDENTITY service (identity-sds, port 8002 by default)
+// from the "api" block of config/config.json. Unchanged.
 function get_url(config) {
     return (config.api.host ? config.api.host : window.location.hostname) + (config.api.port ? ":" + config.api.port : "")
+}
+
+// ADDED - builds "host:port" for the JOB DATABASE (job-db, port 8010 by default)
+// from the new "db" block of config/config.json. This is the service that knows
+// which items are currently at which location. Copied from dashboard_ui/src/api.jsx.
+// If "host" is empty, the hostname the page was loaded from is used (normally the Pi).
+function get_db_url(config) {
+    return (config.db.host ? config.db.host : window.location.hostname) + (config.db.port ? ":" + config.db.port : "")
 }
 
 export function useConfig() {
@@ -62,6 +72,83 @@ export function useBarcodeDetails(barcode) {
                 return failureCount<3
             },
             enabled: !!barcode
+        }
+    )
+}
+
+// ADDED - look up ONE item by its internal id (e.g. "prod_id@42") rather than by a
+// barcode/identifier string. Used when the operator picks an offcut from the
+// "Take from" dropdown: the dropdown already knows the exact id, so there is no
+// typed text that could be misspelled.
+// Returns the same shape as useBarcodeDetails (name, description, id, individual, type)
+// because /id/<id> uses the same "full" serializer by default.
+export function useItemById(item_id) {
+    let { data: config } = useConfig()
+    return useQuery(
+        {
+            queryKey: ['item_by_id', { id: item_id }],
+            queryFn: async () => APIBackend.api_get('http://' + get_url(config) + '/id/' + encodeURIComponent(item_id)).then(
+                result => {
+                    // Same error handling pattern as useBarcodeDetails above.
+                    if (result.status >= 400) {
+                        throw new APIException("API Error", result.status, result.payload)
+                    }
+                    return result
+                }),
+            select: (data) => (data.payload),
+            retry: (failureCount, error) => {
+                // Don't retry a genuine "not found" / API error - only network failures.
+                if (error instanceof APIException)
+                    return false
+                return failureCount < 3
+            },
+            // Only run once the config has loaded AND an item has been picked.
+            enabled: !!config && !!item_id
+        }
+    )
+}
+
+// ADDED - list what the job database says is CURRENTLY at a location.
+// Calls GET /state/at/<location_id> on job-db. Each entry looks like:
+//   { record_id, item_id, location_link, start, end, quantity }
+// (quantity is null for individual items such as offcuts).
+// Note: entries contain item ids only, not names - see useItemsById below for names.
+export function useStateAt(location_id) {
+    let { data: config } = useConfig()
+    return useQuery(
+        {
+            queryKey: ['state_at', { id: location_id }],
+            queryFn: async () => APIBackend.api_get('http://' + get_db_url(config) + '/state/at/' + encodeURIComponent(location_id)),
+            select: (data) => (data.payload),
+            // Re-check every 15 s so offcuts moved by other people / barcode scanners
+            // appear or disappear without the operator refreshing the page.
+            refetchInterval: 15000,
+            // Only run once config has loaded, it has a "db" block, and a location is chosen.
+            enabled: !!config?.db && !!location_id
+        }
+    )
+}
+
+// ADDED - fetch names (and the individual flag) for a list of item ids in ONE request.
+// Calls GET /id/?id=a&id=b&... on the identity service (handled by getID() in
+// identity_manager/views.py), instead of one request per offcut.
+// Returns an object keyed by id: { "prod_id@42": {name, id, individual, ...}, ... }
+export function useItemsById(id_list) {
+    let { data: config } = useConfig()
+    const ids = id_list ?? []
+    const search_params = new URLSearchParams()
+    ids.forEach(id => search_params.append("id", id))
+
+    return useQuery(
+        {
+            // Sorted copy in the key so the same set of ids in a different order
+            // re-uses the cached result.
+            queryKey: ['items_by_id', { ids: [...ids].sort() }],
+            queryFn: async () => APIBackend.api_get('http://' + get_url(config) + '/id/?' + search_params.toString()),
+            // Convert the returned array into a lookup object keyed by id.
+            select: (data) => (data.payload ?? []).reduce((acc, item) => ({ ...acc, [item.id]: item }), {}),
+            // Only run once config has loaded and there is at least one id to look up.
+            enabled: !!config && ids.length > 0
         }
     )
 }

@@ -1,7 +1,12 @@
 import Button from 'react-bootstrap/Button'
 import Spinner from 'react-bootstrap/Spinner'
 import { Form, InputGroup } from 'react-bootstrap';
-import { useLocationList } from 'app/api';
+// ORIGINAL import (kept for reference) - only the location list was needed before.
+// import { useLocationList } from 'app/api';
+// CHANGED - also import the new hooks used by PickFromLocation (bottom of this file):
+//   useStateAt   -> what is currently at a location (job-db, port 8010)
+//   useItemsById -> names for those items in one request (identity-sds, port 8002)
+import { useLocationList, useStateAt, useItemsById } from 'app/api';
 
 export function BarcodeEntry({ submit, barcode, setBarcode, barcodeRef, button_text = "Check" }) {
     return <InputGroup className="mb-3">
@@ -119,4 +124,96 @@ export function SetQuantity({ item, quantity, setQuantity, quantityRef, submitRe
             }}
         />
     </InputGroup>
+}
+
+
+// ADDED - "Take from" picker.
+// Lets the operator choose an item (e.g. a named offcut) from a list of what the
+// system says is CURRENTLY at a storage location, instead of typing its name.
+//
+// It is an ALTERNATIVE to the Barcode box, not a replacement:
+//   * It never grabs keyboard focus (no ref, no autoFocus), so the Transfer page
+//     keeps the cursor in the Barcode box and a keyboard-style barcode scanner
+//     keeps working exactly as before.
+//   * It only renders when config.json lists at least one "pick_list_locations"
+//     entry that is not the current destination (see transfer.jsx).
+//
+// Props:
+//   pick_locations   - array of location objects {id, name} the operator may take from
+//   pick_from        - currently chosen source location id ("" = none)
+//   setPickFrom      - setter for pick_from
+//   picked_item_id   - currently chosen item id ("" = none)
+//   setPickedItemId  - setter for picked_item_id
+export function PickFromLocation({
+    pick_locations,
+    pick_from,
+    setPickFrom,
+    picked_item_id,
+    setPickedItemId,
+    classes = "mb-3" }) {
+
+    // Items currently at the chosen source location (only fetched once one is chosen).
+    let { data: stock, isLoading: stock_loading, isError: stock_error } = useStateAt(pick_from)
+    // Names for those items, fetched in a single request.
+    let { data: names, isLoading: names_loading } = useItemsById((stock ?? []).map(entry => entry.item_id))
+
+    // Nothing to offer -> render nothing, page looks exactly as it did before.
+    if (!pick_locations || pick_locations.length === 0) {
+        return ""
+    }
+
+    // Build the option list: one entry per item at the location, labelled with its
+    // name (falls back to the raw id while names are loading or if a name is missing).
+    // Collections (product types) also show their quantity so they can be told apart.
+    let options = (stock ?? []).map(entry => {
+        let name = names?.[entry.item_id]?.name ?? entry.item_id
+        let label = entry.quantity !== null && entry.quantity !== undefined ? `${name} (qty ${entry.quantity})` : name
+        return { id: entry.item_id, label: label }
+    })
+    // Sort alphabetically with "numeric" so "Offcut 2" comes before "Offcut 10".
+    options.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' }))
+
+    // Text shown as the first (placeholder) option of the item dropdown.
+    let item_placeholder = "Select item …"
+    if (!pick_from) item_placeholder = "Choose a location first"
+    else if (stock_loading || names_loading) item_placeholder = "Loading …"
+    else if (stock_error) item_placeholder = "Error loading items"
+    else if (options.length === 0) item_placeholder = "Nothing recorded at this location"
+
+    return <>
+        {/* Source location - which storage area the item is being taken from.
+            For individual items this is only a FILTER for the list below; it is not
+            sent to the backend (the backend already knows where each individual item is). */}
+        <InputGroup className={classes}>
+            <InputGroup.Text style={{ width: "7em" }}><i className='bi bi-box-arrow-up-right me-1' />Take from</InputGroup.Text>
+            <Form.Select
+                value={pick_from}
+                onChange={(event) => {
+                    setPickFrom(event.target.value)
+                    // Changing location clears any previously PICKED item (it belongs to the
+                    // old location). Only done if one was picked, so a barcode that was just
+                    // scanned is not wiped by touching this dropdown.
+                    if (picked_item_id)
+                        setPickedItemId("")
+                }}
+            >
+                <option value="">Select location …</option>
+                {pick_locations.map(loc => <option key={loc.id} value={loc.id}>{loc.name}</option>)}
+            </Form.Select>
+        </InputGroup>
+
+        {/* Item - choosing one here sets the current item on the Transfer page,
+            just as scanning/typing a barcode would. */}
+        <InputGroup className={classes}>
+            <InputGroup.Text style={{ width: "7em" }}><i className='bi bi-list-ul me-1' />Pick item</InputGroup.Text>
+            <Form.Select
+                value={picked_item_id}
+                disabled={!pick_from || options.length === 0}
+                onChange={(event) => setPickedItemId(event.target.value)}
+            >
+                <option value="">{item_placeholder}</option>
+                {options.map(opt => <option key={opt.id} value={opt.id}>{opt.label}</option>)}
+            </Form.Select>
+        </InputGroup>
+    </>
 }
