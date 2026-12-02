@@ -167,6 +167,9 @@ One radio option added: **Collected By** (`mode = "collected_by"`), placed after
 
 ## 4. Configuration
 
+**From December 2026 the three settings are set on the dashboard** (section 10). `config.json` now only holds the defaults used when nothing is saved there.
+
+
 Edit `solution_config/source_config/user_input_ui/config/config.json`:
 
 ```json
@@ -254,3 +257,74 @@ Built and syntax-checked off-site only, so these all need doing on the Pi:
 3. Reassemble.
 
 You can also just stay on, or go back to, the `feature-offcut-pick-list` branch.
+
+---
+
+## 10. Follow-up change (December 2026): settings on the dashboard Settings page
+
+**Why.** The Shoestring app can't edit the operator page's `config.json`:
+- The `react_ui` module's `meta.toml` has `volume.user_config.ignore = true`, so the page gets no user config.
+- Its Dockerfile copies `config/` into the image at Build.
+
+So every change meant hand-editing JSON and rebuilding, and a missing comma left the page stuck on Loading. The three Collected by settings can now be changed on the dashboard instead, with no rebuild.
+
+### Where
+
+**Dashboard (port 8000) → Settings (gear icon) → "Operator page: Collected by"**:
+- a tick list of locations, by name;
+- a "Name required before Submit" switch;
+- "Clear a kept name after N minutes idle" (0 = never).
+
+**Buttons:**
+- **Save** stores the values.
+- **Use config.json values** removes them, so the operator page goes back to `config.json`.
+
+**Who it applies to:** every operator page, unlike the other options on that page, which are saved in the browser only. Open operator pages pick up a change within 60 seconds, or straight away on reload.
+
+### How it's stored
+
+In job-db's existing `Setting` table, through the existing `/settings/` API. No model change or migration.
+
+| Key | Value (string, max 256 chars) |
+|---|---|
+| `collected_by_locations` | JSON list, e.g. `["loc@12","loc@15"]` (about 20 locations fit) |
+| `collected_by_required` | `"true"` / `"false"` |
+| `collected_by_clear_after_minutes` | e.g. `"10"` |
+
+**What the values mean:**
+- **Empty string:** not set here, so `config.json` is used. "Use config.json values" saves empty strings.
+- **A saved `[]`:** show the box **nowhere**. That's different from not set.
+- **Invalid saved data:** ignored, and `config.json` is used.
+
+**Which value wins:** each setting falls back on its own, so a value saved on the dashboard wins and anything not saved comes from `config.json`.
+
+**If job-db can't be reached:** the operator page uses `config.json` and keeps working.
+
+### Things to know
+
+- **They live in the job database, not in a file.** They survive Assemble, Setup, Build, Start and code updates. They're lost if the job-db data folder is deleted or reset, on a fresh install or a new Pi, or if an older data backup is restored. In those cases the page falls back to `config.json`. Record each site's settings in your handover notes.
+- **`config.json` is ignored once they're saved.** Editing `config.json` and rebuilding changes nothing until "Use config.json values" is pressed. The `config.json` comment says so.
+- **No login.** Anyone who can open the dashboard can change them, the same as the rest of the dashboard.
+
+### Files changed
+
+| File | Change |
+|---|---|
+| `location_sds/django_apps/state/settings_urls.py` | Added `path("", views.settings, {"key": ""})` so `GET /settings/` returns all settings at once. The view already handled an empty key; there was no route to it. |
+| `user_input_ui/src/api.jsx` | Added `COLLECTED_BY_SETTING_KEYS`, `resolveCollectedBySettings()` (dashboard value, else `config.json`) and `useCollectedBySettings()` (refreshes every 60 s). |
+| `user_input_ui/src/pages/transfer.jsx` | Reads the three values from `useCollectedBySettings()` instead of `config.json`. The v1 lines are commented out as `COLLECTED-BY v1`. |
+| `dashboard_ui/src/api.jsx` | Added `useServerSettings()` and `useSaveServerSettings()`. |
+| `dashboard_ui/src/pages/settings.jsx` | Added the `CollectedBySettings` card. The previous import lines are commented out as `ORIGINAL`. |
+| `user_input_ui/config/config.json` | Comment only: the values here are defaults. |
+
+The pick-list settings (`pick_list_locations`, `pick_list_show_at`) are still in `config.json` only.
+
+### Test checklist
+
+- [ ] `http://<pi>:8010/settings/` shows all settings (at least `completed_location`).
+- [ ] Dashboard → Settings shows the new card with "Nothing is set here yet…".
+- [ ] Tick a Picked up location, Save. Reload the operator page: the Collected by box shows there.
+- [ ] Untick it, Save. Within 60 s (or on reload) the box disappears.
+- [ ] Turn on "Name required", Save: Submit stays disabled until a name is entered.
+- [ ] Press "Use config.json values": the card says nothing is set, and the operator page follows `config.json` again.
+- [ ] The other Settings options (Shown Locations, icons) still work.

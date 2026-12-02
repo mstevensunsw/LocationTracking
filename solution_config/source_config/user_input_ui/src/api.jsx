@@ -213,3 +213,82 @@ export function useSaveCollectedBy() {
         }
     )
 }
+
+
+// ===========================================================================
+// ADDED (collected-by, dashboard settings) - read the "Collected by" settings that
+// can be set on the dashboard Settings page (stored in job-db's Setting table via
+// the existing /settings/ API), falling back to config.json for anything not set.
+// ===========================================================================
+
+// Setting keys in job-db. Values are stored as strings (Setting.value, max 256 chars):
+//   collected_by_locations           JSON list, e.g. '["loc@12","loc@15"]'
+//   collected_by_required            "true" / "false"
+//   collected_by_clear_after_minutes e.g. "10"
+// An EMPTY string means "not set here" -> use config.json. (A saved '[]' means
+// "show the box nowhere", which is different from not set.)
+export const COLLECTED_BY_SETTING_KEYS = {
+    locations: "collected_by_locations",
+    required: "collected_by_required",
+    clear_after_minutes: "collected_by_clear_after_minutes",
+}
+
+// Turns the raw /settings/ response plus config.json into the values the page uses.
+// Each value also reports where it came from ("dashboard" or "config.json").
+export function resolveCollectedBySettings(server = {}, config = {}) {
+    const has = (key) => typeof server?.[key] === "string" && server[key].trim() !== ""
+
+    let locations = config?.collected_by_locations ?? []
+    let locations_source = "config.json"
+    if (has(COLLECTED_BY_SETTING_KEYS.locations)) {
+        try {
+            const parsed = JSON.parse(server[COLLECTED_BY_SETTING_KEYS.locations])
+            if (Array.isArray(parsed)) {
+                locations = parsed
+                locations_source = "dashboard"
+            }
+        } catch (err) {
+            console.error("collected_by_locations setting is not valid JSON - using config.json", err)
+        }
+    }
+
+    let required = !!config?.collected_by_required
+    let required_source = "config.json"
+    if (has(COLLECTED_BY_SETTING_KEYS.required)) {
+        required = server[COLLECTED_BY_SETTING_KEYS.required].trim().toLowerCase() === "true"
+        required_source = "dashboard"
+    }
+
+    let clear_after_minutes = Number(config?.collected_by_clear_after_minutes ?? 10)
+    let clear_source = "config.json"
+    if (has(COLLECTED_BY_SETTING_KEYS.clear_after_minutes)) {
+        const n = Number(server[COLLECTED_BY_SETTING_KEYS.clear_after_minutes])
+        if (Number.isFinite(n) && n >= 0) {
+            clear_after_minutes = n
+            clear_source = "dashboard"
+        }
+    }
+
+    return {
+        locations, required, clear_after_minutes,
+        sources: { locations: locations_source, required: required_source, clear_after_minutes: clear_source }
+    }
+}
+
+// Hook for the Transfer page. Re-checks every 60 s, so a change saved on the
+// dashboard reaches open operator pages within a minute (or straight away on reload).
+// If job-db can't be reached, config.json values are used and the page still works.
+export function useCollectedBySettings() {
+    let { data: config } = useConfig()
+    let { data: server, isSuccess } = useQuery(
+        {
+            queryKey: ['server_settings'],
+            queryFn: async () => APIBackend.api_get('http://' + get_db_url(config) + '/settings/'),
+            select: (data) => (data?.payload && typeof data.payload === "object" ? data.payload : {}),
+            refetchInterval: 60000,
+            retry: 1,
+            enabled: !!config?.db
+        }
+    )
+    return { ...resolveCollectedBySettings(isSuccess ? server : {}, config), loaded: isSuccess }
+}

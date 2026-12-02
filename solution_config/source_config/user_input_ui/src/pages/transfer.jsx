@@ -20,7 +20,10 @@ import { useQueryClient } from '@tanstack/react-query' // ADDED - used to refres
 // import { BarcodeEntry, DisplayItem, SelectLocation, SetQuantity, PickFromLocation } from './common'
 // CHANGED (collected-by) - added useCollectorNames / useSaveCollectedBy (suggestions and
 // saving the note) and the CollectedByEntry input component.
-import { useBarcodeDetails, useLocationList, useConfig, useItemById, useCollectorNames, useSaveCollectedBy } from 'app/api';
+// COLLECTED-BY v1 (kept for reference) - settings were read from config.json only:
+// import { useBarcodeDetails, useLocationList, useConfig, useItemById, useCollectorNames, useSaveCollectedBy } from 'app/api';
+// CHANGED (collected-by, dashboard settings) - added useCollectedBySettings.
+import { useBarcodeDetails, useLocationList, useConfig, useItemById, useCollectorNames, useSaveCollectedBy, useCollectedBySettings } from 'app/api';
 import { BarcodeEntry, DisplayItem, SelectLocation, SetQuantity, PickFromLocation, CollectedByEntry } from './common'
 
 const localStorageSetWrapper = (key, local_set_func, value) => {
@@ -157,13 +160,20 @@ export function TransferOperation() {
     }
 
     // ADDED (collected-by) - should this location show the "Collected by" box?
-    // Driven by config.json:
     //   collected_by_locations             - location ids that show the box (e.g. "Picked up")
     //   collected_by_required              - true = Submit is blocked until a name is entered
     //   collected_by_clear_after_minutes   - clear a kept name after this long idle (0 = never)
-    const show_collected_by = !!to && (config?.collected_by_locations ?? []).includes(to)
-    const collected_by_required = show_collected_by && !!config?.collected_by_required
-    const collected_by_clear_minutes = Number(config?.collected_by_clear_after_minutes ?? 10)
+    // COLLECTED-BY v1 (kept for reference) - read straight from config.json:
+    // const show_collected_by = !!to && (config?.collected_by_locations ?? []).includes(to)
+    // const collected_by_required = show_collected_by && !!config?.collected_by_required
+    // const collected_by_clear_minutes = Number(config?.collected_by_clear_after_minutes ?? 10)
+    // CHANGED (collected-by, dashboard settings) - values set on the dashboard Settings
+    // page win; anything not set there falls back to config.json (see api.jsx
+    // resolveCollectedBySettings). Checked again every 60 s.
+    const collected_by_settings = useCollectedBySettings()
+    const show_collected_by = !!to && collected_by_settings.locations.includes(to)
+    const collected_by_required = show_collected_by && collected_by_settings.required
+    const collected_by_clear_minutes = collected_by_settings.clear_after_minutes
     const collected_by_name = collected_by.trim()
     let { data: collector_names } = useCollectorNames(to, show_collected_by)
     const save_collected_by = useSaveCollectedBy()

@@ -285,3 +285,46 @@ export function useCreateReport() {
         }
     )
 }
+
+// ===========================================================================
+// ADDED (collected-by, dashboard settings) - shared settings stored in job-db's
+// Setting table via the existing /settings/ API. Unlike the other options on the
+// Settings page (which are saved in this browser only), these apply to every
+// operator page.
+// ===========================================================================
+
+// GET /settings/ -> { key: value, ... } (all settings; route added in settings_urls.py)
+export function useServerSettings() {
+    let { data: config } = useConfig()
+    return useQuery(
+        {
+            queryKey: ['server_settings'],
+            queryFn: async () => {
+                const result = await APIBackend.api_get('http://' + get_db_url(config) + '/settings/')
+                if (result?.status >= 400) throw new APIException("API Error", result.status, result.payload)
+                return result
+            },
+            select: (data) => (data?.payload && typeof data.payload === "object" ? data.payload : {}),
+            enabled: !!config?.db
+        }
+    )
+}
+
+// POST /settings/<any key> with { key: value, ... } - the view saves every key in the
+// body (the key in the URL is not used for POST). Values must be strings, max 256 chars.
+export function useSaveServerSettings() {
+    let { data: config } = useConfig()
+    let queryClient = useQueryClient()
+    return useMutation(
+        {
+            mutationFn: async (values) => {
+                const result = await APIBackend.api_post('http://' + get_db_url(config) + '/settings/update', values)
+                if (result?.status >= 400) throw new APIException("API Error", result.status, result.payload)
+                return result
+            },
+            onSuccess: () => {
+                queryClient.invalidateQueries({ queryKey: ['server_settings'] })
+            }
+        }
+    )
+}

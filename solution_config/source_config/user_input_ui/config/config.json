@@ -20,7 +20,7 @@
   "pick_list_locations": [],
   "_comment_pick_list_show_at": "ADDED - destination location ids whose Transfer page shows the Take from / Pick item dropdowns (e.g. the laser cutter). [] = every location (the original behaviour; a shelf's own page lists only the other shelves). pick_list_locations above = the shelves you take FROM.",
   "pick_list_show_at": [],
-  "_comment_collected_by": "ADDED (collected-by) - show a 'Collected by' name box on the Transfer page at these location ids (e.g. the 'Picked up' location, loc@N). The name is saved as a note 'Collected by: <name>' on the job, visible in the dashboard Notes panel, and previously used names are suggested. [] hides the box everywhere. Uses the 'db' block above, so that must be present.",
+  "_comment_collected_by": "ADDED (collected-by) - DEFAULTS ONLY: if these three are set on the dashboard Settings page (Operator page: Collected by), those values win and the ones here are ignored until 'Use config.json values' is pressed there. show a 'Collected by' name box on the Transfer page at these location ids (e.g. the 'Picked up' location, loc@N). The name is saved as a note 'Collected by: <name>' on the job, visible in the dashboard Notes panel, and previously used names are suggested. [] hides the box everywhere. Uses the 'db' block above, so that must be present.",
   "collected_by_locations": [],
   "_comment_collected_by_required": "ADDED (collected-by) - true = Submit is blocked until a name is entered. false = optional (but scans still won't auto-submit while the box is empty).",
   "collected_by_required": false,
