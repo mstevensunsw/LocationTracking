@@ -23,7 +23,7 @@ import { useQueryClient } from '@tanstack/react-query' // ADDED - used to refres
 // COLLECTED-BY v1 (kept for reference) - settings were read from config.json only:
 // import { useBarcodeDetails, useLocationList, useConfig, useItemById, useCollectorNames, useSaveCollectedBy } from 'app/api';
 // CHANGED (collected-by, dashboard settings) - added useCollectedBySettings.
-import { useBarcodeDetails, useLocationList, useConfig, useItemById, useCollectorNames, useSaveCollectedBy, useCollectedBySettings } from 'app/api';
+import { useBarcodeDetails, useLocationList, useConfig, useItemById, useCollectorNames, useSaveCollectedBy, useCollectedBySettings, usePickListSettings } from 'app/api';
 import { BarcodeEntry, DisplayItem, SelectLocation, SetQuantity, PickFromLocation, CollectedByEntry } from './common'
 
 const localStorageSetWrapper = (key, local_set_func, value) => {
@@ -123,10 +123,19 @@ export function TransferOperation() {
     //   * pick_list_show_at   = destinations whose Transfer page shows the dropdown
     // If pick_list_show_at is missing or [], it shows at every destination as before,
     // so existing installs behave the same until the new key is set.
-    const pick_show_at = config?.pick_list_show_at ?? []
+    // const pick_show_at = config?.pick_list_show_at ?? []
+    // const pick_shown_here = pick_show_at.length === 0 || pick_show_at.includes(to)
+    // const pick_locations = !pick_shown_here ? [] : (location_list ?? []).filter(loc =>
+    //     (config?.pick_list_locations ?? []).includes(loc.id) && loc.id !== to
+    // )
+    // CHANGED (pick-list, dashboard settings) - both lists can now be set on the
+    // dashboard Settings page; anything not saved there falls back to config.json
+    // (see api.jsx resolvePickListSettings). Checked again every 60 s.
+    const pick_settings = usePickListSettings()
+    const pick_show_at = pick_settings.show_at
     const pick_shown_here = pick_show_at.length === 0 || pick_show_at.includes(to)
     const pick_locations = !pick_shown_here ? [] : (location_list ?? []).filter(loc =>
-        (config?.pick_list_locations ?? []).includes(loc.id) && loc.id !== to
+        pick_settings.locations.includes(loc.id) && loc.id !== to
     )
 
     // ADDED - if there is exactly one pick-list location, pre-select it to save a tap.

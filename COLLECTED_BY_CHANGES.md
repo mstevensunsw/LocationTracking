@@ -317,7 +317,7 @@ In job-db's existing `Setting` table, through the existing `/settings/` API. No 
 | `dashboard_ui/src/pages/settings.jsx` | Added the `CollectedBySettings` card. The previous import lines are commented out as `ORIGINAL`. |
 | `user_input_ui/config/config.json` | Comment only: the values here are defaults. |
 
-The pick-list settings (`pick_list_locations`, `pick_list_show_at`) are still in `config.json` only.
+The pick-list settings were moved the same way; see section 11.
 
 ### Test checklist
 
@@ -328,3 +328,40 @@ The pick-list settings (`pick_list_locations`, `pick_list_show_at`) are still in
 - [ ] Turn on "Name required", Save: Submit stays disabled until a name is entered.
 - [ ] Press "Use config.json values": the card says nothing is set, and the operator page follows `config.json` again.
 - [ ] The other Settings options (Shown Locations, icons) still work.
+
+---
+
+## 11. Follow-up change (December 2026): pick list settings on the dashboard
+
+The pick list's two lists work like the Collected by settings in section 10: set on the dashboard, `config.json` as the fallback.
+
+**Where:** Dashboard → Settings → **"Operator page: Pick list"**, with two tick lists of locations by name, a **Save** button and a **Use config.json values** button.
+
+| Setting (job-db key) | Meaning | Empty / none ticked |
+|---|---|---|
+| `pick_list_locations` | Shelves offered in **Take from** | Pick list off |
+| `pick_list_show_at` | Locations whose Transfer page shows the dropdowns | Every location |
+
+**Storage and fallback:** JSON lists in the existing `Setting` table (max 256 characters each), through the existing `/settings/` API. An empty string means not set, so `config.json` is used. Anything saved on the dashboard wins, each list separately. If job-db can't be reached, `config.json` is used. The same caveats as section 10 apply (survives rebuilds, lost if the job-db data is reset, `config.json` ignored once saved, no login).
+
+**Behaviour to know:** saving with **no** shelves ticked switches the pick list off on every operator page, even if `config.json` lists shelves. Use **Use config.json values** to hand control back to `config.json`.
+
+### Files changed
+
+| File | Change |
+|---|---|
+| `user_input_ui/src/api.jsx` | Added `PICK_LIST_SETTING_KEYS`, `resolvePickListSettings()` and `usePickListSettings()` (shares the one `/settings/` request with Collected by). |
+| `user_input_ui/src/pages/transfer.jsx` | The pick list reads its two lists from `usePickListSettings()`. Previous lines are commented out. |
+| `dashboard_ui/src/pages/settings.jsx` | Added the `PickListSettings` card and a shared `LocationChecklist` component. File keeps its CRLF line endings. |
+| `user_input_ui/config/config.json` | Comment only: values are defaults. |
+
+No backend change; the `/settings/` route was added in section 10.
+
+### Test checklist
+
+- [ ] Dashboard → Settings shows the Pick list card ("Nothing is set here yet" if nothing saved).
+- [ ] Tick a shelf under Take from and one location under Show at, Save. On the operator page, the dropdowns appear only at that location and list only that shelf.
+- [ ] Untick everything under Show at, Save: dropdowns appear at every location.
+- [ ] Untick everything under Take from, Save: no dropdowns anywhere.
+- [ ] Use config.json values: the operator page follows `config.json` again.
+- [ ] Collected by settings are unaffected by saving or clearing the pick list card, and vice versa.

@@ -30,6 +30,8 @@ export function SettingsPage() {
             </Card>
             {/* ADDED (collected-by, dashboard settings) - shared operator-page settings */}
             <CollectedBySettings />
+            {/* ADDED (pick-list, dashboard settings) */}
+            <PickListSettings />
           </Col>
         </Row>
       </Container>
@@ -366,4 +368,126 @@ function CollectedBySettings() {
       </div>
     </Card.Body>
   </Card>
+}
+
+
+// ===========================================================================
+// ADDED (pick-list, dashboard settings) - the offcut pick list's two location lists,
+// saved in job-db (Setting table) like the Collected by card above, so they apply to
+// every operator page. Anything not saved here falls back to config.json.
+//   pick_list_locations  JSON list: shelves the operator can take FROM
+//   pick_list_show_at    JSON list: locations whose Transfer page shows the dropdowns
+//                        (empty = every location)
+// Empty string = "not set here, use config.json".
+// ===========================================================================
+const PL_KEYS = { locations: "pick_list_locations", show_at: "pick_list_show_at" }
+
+function PickListSettings() {
+  let { location_types } = useSettings()
+  let { data: all_locations } = useIdListForTypes(location_types)
+  let { data: server, isLoading, isError } = useServerSettings()
+  let save = useSaveServerSettings()
+  const saving = !!(save.isPending ?? save.isLoading)
+
+  const saved_locations = parseLocations(server?.[PL_KEYS.locations])
+  const saved_show_at = parseLocations(server?.[PL_KEYS.show_at])
+  const anything_saved = saved_locations !== null || saved_show_at !== null
+
+  let [locations, setLocations] = React.useState([])
+  let [show_at, setShowAt] = React.useState([])
+  let [message, setMessage] = React.useState(null)
+
+  React.useEffect(() => {
+    setLocations(saved_locations ?? [])
+    setShowAt(saved_show_at ?? [])
+  }, [server])
+
+  const toggle = (setter) => (id) => {
+    setMessage(null)
+    setter(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
+  }
+
+  const locations_json = JSON.stringify(locations)
+  const show_at_json = JSON.stringify(show_at)
+  const too_long = locations_json.length > SETTING_MAX_LENGTH || show_at_json.length > SETTING_MAX_LENGTH
+
+  const doSave = () => {
+    save.mutate(
+      { [PL_KEYS.locations]: locations_json, [PL_KEYS.show_at]: show_at_json },
+      {
+        onSuccess: () => setMessage({ variant: "success", text: "Saved. Open operator pages pick this up within a minute (or straight away on reload)." }),
+        onError: () => setMessage({ variant: "danger", text: "Not saved: couldn't reach the job database (port 8010)." }),
+      }
+    )
+  }
+
+  const doClear = () => {
+    save.mutate(
+      { [PL_KEYS.locations]: "", [PL_KEYS.show_at]: "" },
+      {
+        onSuccess: () => setMessage({ variant: "success", text: "Cleared. The operator page now uses its config.json values." }),
+        onError: () => setMessage({ variant: "danger", text: "Not cleared: couldn't reach the job database (port 8010)." }),
+      }
+    )
+  }
+
+  return <Card className='my-2'>
+    <Card.Header>
+      <h4 className="mb-0">Operator page: Pick list</h4>
+    </Card.Header>
+    <Card.Body>
+      <p className="text-muted mb-2">
+        The "Take from / Pick item" dropdowns on the Transfer page. These settings apply to <b>every</b> operator page, not just this browser.
+        {isLoading ? " Loading..." : isError ? "" : anything_saved
+          ? " They are currently set here, so the operator page's config.json values for them are not used."
+          : " Nothing is set here yet, so the operator page is using its config.json values."}
+      </p>
+      {isError ? <Alert variant="danger">Couldn't load settings from the job database (port 8010).</Alert> : ""}
+
+      <h5 className="mt-3">Take from (shelves)</h5>
+      <p className="text-muted small mb-1">Locations offered in the "Take from" dropdown. Tick none to switch the pick list off.</p>
+      <LocationChecklist all_locations={all_locations} selected={locations} onToggle={toggle(setLocations)} id_prefix="pl-from-" />
+
+      <h5 className="mt-3">Show the dropdowns at</h5>
+      <p className="text-muted small mb-1">Locations whose Transfer page shows the dropdowns, e.g. the laser cutter. Tick none to show them at every location.</p>
+      <LocationChecklist all_locations={all_locations} selected={show_at} onToggle={toggle(setShowAt)} id_prefix="pl-at-" />
+
+      {too_long ? <Alert variant="danger" className="mt-2 mb-0">Too many locations selected to save (limit {SETTING_MAX_LENGTH} characters per list).</Alert> : ""}
+      {message ? <Alert variant={message.variant} className="mt-3 mb-0">{message.text}</Alert> : ""}
+
+      <div className="mt-3 d-flex gap-2 justify-content-end">
+        <Button variant="warning" disabled={!anything_saved || saving} onClick={doClear}
+          title="Remove these settings so the operator page uses its config.json values">
+          Use config.json values
+        </Button>
+        <Button disabled={isLoading || isError || too_long || saving} onClick={doSave}>
+          Save
+        </Button>
+      </div>
+    </Card.Body>
+  </Card>
+}
+
+// Scrollable tick list of locations by name. Ids that are selected but no longer exist
+// are listed underneath so they aren't silently kept or lost.
+function LocationChecklist({ all_locations, selected, onToggle, id_prefix }) {
+  const known = (all_locations ?? []).map(loc => loc.id)
+  const missing = selected.filter(id => !known.includes(id))
+  return <>
+    <ListGroup style={{ maxHeight: "14em", overflowY: "auto" }}>
+      {(all_locations ?? []).map(loc => (
+        <ListGroup.Item key={loc.id}>
+          <Form.Check
+            type="checkbox"
+            id={id_prefix + loc.id}
+            label={loc.name}
+            checked={selected.includes(loc.id)}
+            onChange={() => onToggle(loc.id)}
+          />
+        </ListGroup.Item>
+      ))}
+    </ListGroup>
+    {missing.length > 0 ?
+      <Form.Text className="text-warning">Also selected but no longer in the location list: {missing.join(", ")}</Form.Text> : ""}
+  </>
 }

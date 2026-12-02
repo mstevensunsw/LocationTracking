@@ -292,3 +292,57 @@ export function useCollectedBySettings() {
     )
     return { ...resolveCollectedBySettings(isSuccess ? server : {}, config), loaded: isSuccess }
 }
+
+
+// ===========================================================================
+// ADDED (pick-list, dashboard settings) - the pick list's two location lists can be
+// set on the dashboard Settings page (job-db Setting table, /settings/ API) and fall
+// back to config.json for anything not saved there. Same pattern as Collected by.
+//   pick_list_locations  JSON list of shelf ids to take FROM, e.g. '["loc@3","loc@5"]'
+//   pick_list_show_at    JSON list of destinations whose Transfer page shows the
+//                        dropdowns; empty list = every location
+// An empty string means "not set here" -> use config.json. A saved '[]' for
+// pick_list_locations means "pick list off"; for pick_list_show_at it means everywhere.
+// ===========================================================================
+export const PICK_LIST_SETTING_KEYS = {
+    locations: "pick_list_locations",
+    show_at: "pick_list_show_at",
+}
+
+export function resolvePickListSettings(server = {}, config = {}) {
+    const read = (key, fallback) => {
+        const raw = server?.[key]
+        if (typeof raw === "string" && raw.trim() !== "") {
+            try {
+                const parsed = JSON.parse(raw)
+                if (Array.isArray(parsed)) return { value: parsed, source: "dashboard" }
+            } catch (err) {
+                console.error(key + " setting is not valid JSON - using config.json", err)
+            }
+        }
+        return { value: fallback ?? [], source: "config.json" }
+    }
+    const locations = read(PICK_LIST_SETTING_KEYS.locations, config?.pick_list_locations)
+    const show_at = read(PICK_LIST_SETTING_KEYS.show_at, config?.pick_list_show_at)
+    return {
+        locations: locations.value,
+        show_at: show_at.value,
+        sources: { locations: locations.source, show_at: show_at.source }
+    }
+}
+
+// Shares the ['server_settings'] query with useCollectedBySettings, so both are one request.
+export function usePickListSettings() {
+    let { data: config } = useConfig()
+    let { data: server, isSuccess } = useQuery(
+        {
+            queryKey: ['server_settings'],
+            queryFn: async () => APIBackend.api_get('http://' + get_db_url(config) + '/settings/'),
+            select: (data) => (data?.payload && typeof data.payload === "object" ? data.payload : {}),
+            refetchInterval: 60000,
+            retry: 1,
+            enabled: !!config?.db
+        }
+    )
+    return { ...resolvePickListSettings(isSuccess ? server : {}, config), loaded: isSuccess }
+}
